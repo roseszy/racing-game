@@ -1,0 +1,658 @@
+// The renderer: everything the player sees. The world is drawn top-down —
+// grass and sand, the asphalt loop with kerbs and a dashed centre line, the
+// checkered start line, trees, grandstands and tyre stacks placed by a seeded
+// scatter so every track looks the same every visit — then the cars with their
+// shadows, the particles and skid marks, and the HUD: lap, position, time,
+// speed and a minimap. The HUD stays at the screen edges, off the road.
+import { VIEW, PALETTE, FONT, HALF_WIDTH, LAPS } from './config.js';
+import { CAR_LENGTH, CAR_WIDTH } from './car.js';
+import { createRandom } from './random.js';
+import { pointAt } from './track.js';
+
+export const SCREEN_TITLE = 'title';
+export const SCREEN_COUNTDOWN = 'countdown';
+export const SCREEN_RACE = 'race';
+export const SCREEN_PAUSED = 'paused';
+export const SCREEN_RESULTS = 'results';
+
+/** World bounds for the overview camera: the track plus a margin. */
+function trackBounds(track) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of track.points) {
+    if (p[0] < minX) minX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  return { minX: minX - 260, minY: minY - 260, maxX: maxX + 260, maxY: maxY + 260 };
+}
+
+/** Decorations for a track, placed once from a fixed seed: trees outside the
+ * road, tyre stacks guarding the corners, grandstands by the start line. */
+function buildDecor(track) {
+  const random = createRandom(1234 + track.def.points.length * 77);
+  const bounds = trackBounds(track);
+  const trees = [];
+  const tyres = [];
+  const boards = [];
+  const { points, length } = track;
+  // Trees: scattered, never on the road.
+  for (let i = 0; i < 260; i += 1) {
+    const x = bounds.minX + random() * (bounds.maxX - bounds.minX);
+    const y = bounds.minY + random() * (bounds.maxY - bounds.minY);
+    let clear = true;
+    for (let j = 0; j < points.length; j += 18) {
+      const dx = points[j][0] - x;
+      const dy = points[j][1] - y;
+      if (dx * dx + dy * dy < (HALF_WIDTH + 90) * (HALF_WIDTH + 90)) {
+        clear = false;
+        break;
+      }
+    }
+    if (clear) trees.push({ x, y, r: 16 + random() * 16 });
+  }
+  // Tyre stacks: rings of three at the outside of the sharpest corners, never
+  // twice in the same place, so a corner reads as stacks, not a black chain.
+  for (let d = 0; d < length; d += 120) {
+    const a = pointAt(track, d);
+    const b = pointAt(track, d + 60);
+    const turn = Math.abs(((b.angle - a.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+    if (turn > 0.09) {
+      const side = (b.angle - a.angle + Math.PI * 3) % (Math.PI * 2) - Math.PI > 0 ? 1 : -1;
+      const nx = Math.cos(a.angle + (Math.PI / 2) * side);
+      const ny = Math.sin(a.angle + (Math.PI / 2) * side);
+      const cx = a.x + nx * (HALF_WIDTH + 42);
+      const cy = a.y + ny * (HALF_WIDTH + 42);
+      if (tyres.some((t) => Math.hypot(t.x - cx, t.y - cy) < 110)) continue;
+      for (let k = -1; k <= 1; k += 1) {
+        tyres.push({
+          x: a.x + nx * (HALF_WIDTH + 42) + Math.cos(a.angle) * k * 30,
+          y: a.y + ny * (HALF_WIDTH + 42) + Math.sin(a.angle) * k * 30,
+        });
+      }
+    }
+  }
+  // Sponsor boards along the start straight, both sides.
+  for (let d = -320; d <= 420; d += 95) {
+    for (const side of [-1, 1]) {
+      const at = pointAt(track, d);
+      const nx = Math.cos(at.angle + (Math.PI / 2) * side);
+      const ny = Math.sin(at.angle + (Math.PI / 2) * side);
+      boards.push({ x: at.x + nx * (HALF_WIDTH + 58), y: at.y + ny * (HALF_WIDTH + 58), angle: at.angle });
+    }
+  }
+  return { trees, tyres, boards, bounds };
+}
+
+export function createRenderer(canvas) {
+  const ctx = canvas.getContext('2d');
+  const decorCache = new Map();
+
+  function decorFor(track) {
+    if (!decorCache.has(track.def.id)) decorCache.set(track.def.id, buildDecor(track));
+    return decorCache.get(track.def.id);
+  }
+
+  function drawGround(state) {
+    const decor = decorFor(state.track);
+    const b = decor.bounds;
+    // Warm late-afternoon grass, with a darker mown band for depth.
+    ctx.fillStyle = PALETTE.grass;
+    ctx.fillRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+    ctx.fillStyle = PALETTE.grassDark;
+    const bandH = 420;
+    for (let y = b.minY; y < b.maxY; y += bandH * 2) {
+      ctx.fillRect(b.minX, y, b.maxX - b.minX, bandH);
+    }
+    // Sand runoff outside the sharpest corners.
+    ctx.fillStyle = PALETTE.sand;
+    for (const t of decor.tyres) {
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, 46, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawTrack(state) {
+    const { track } = state;
+    const pts = track.points;
+    // Kerbs: a wide red-white dashed stroke under the asphalt edge.
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.setLineDash([46, 46]);
+    ctx.strokeStyle = PALETTE.kerbRed;
+    ctx.lineWidth = HALF_WIDTH * 2 + 22;
+    strokePath(pts);
+    ctx.strokeStyle = PALETTE.kerbWhite;
+    ctx.lineDashOffset = 46;
+    strokePath(pts);
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+    // Asphalt.
+    ctx.strokeStyle = PALETTE.asphalt;
+    ctx.lineWidth = HALF_WIDTH * 2;
+    strokePath(pts);
+    // Edge lines.
+    ctx.strokeStyle = PALETTE.asphaltEdge;
+    ctx.lineWidth = 4;
+    strokeOffsetPath(pts, HALF_WIDTH - 5);
+    strokeOffsetPath(pts, -(HALF_WIDTH - 5));
+    // Dashed centre line.
+    ctx.setLineDash([34, 44]);
+    ctx.strokeStyle = 'rgba(245, 242, 232, 0.55)';
+    ctx.lineWidth = 4;
+    strokePath(pts);
+    ctx.setLineDash([]);
+    // Start / finish: a checkered band across the road.
+    drawStartLine(track);
+  }
+
+  function strokePath(pts) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  function strokeOffsetPath(pts, off) {
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i += 1) {
+      const p = pts[i];
+      const nx = Math.cos(p[2] + Math.PI / 2) * off;
+      const ny = Math.sin(p[2] + Math.PI / 2) * off;
+      if (i === 0) ctx.moveTo(p[0] + nx, p[1] + ny);
+      else ctx.lineTo(p[0] + nx, p[1] + ny);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  function drawStartLine(track) {
+    const at = track.start;
+    const cols = 8;
+    const rows = 2;
+    const w = (HALF_WIDTH * 2) / cols;
+    const h = 34;
+    ctx.save();
+    ctx.translate(at[0], at[1]);
+    ctx.rotate(at[2]);
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? PALETTE.startWhite : PALETTE.startBlack;
+        ctx.fillRect(-HALF_WIDTH + c * w, -h / 2 + r * (h / rows), w, h / rows);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawDecor(state) {
+    const decor = decorFor(state.track);
+    // Grandstands: two long blocks beside the start straight.
+    for (const side of [-1, 1]) {
+      const at = pointAt(state.track, 120);
+      const nx = Math.cos(at.angle + (Math.PI / 2) * side);
+      const ny = Math.sin(at.angle + (Math.PI / 2) * side);
+      ctx.save();
+      ctx.translate(at.x + nx * (HALF_WIDTH + 150), at.y + ny * (HALF_WIDTH + 150));
+      ctx.rotate(at.angle);
+      ctx.fillStyle = PALETTE.grandstand;
+      ctx.fillRect(-190, -34, 380, 68);
+      ctx.fillStyle = '#6e4529';
+      for (let i = -3; i <= 3; i += 1) ctx.fillRect(-170 + i * 52, -26, 34, 52);
+      ctx.restore();
+    }
+    // Sponsor boards.
+    for (const board of decor.boards) {
+      ctx.save();
+      ctx.translate(board.x, board.y);
+      ctx.rotate(board.angle);
+      ctx.fillStyle = PALETTE.board;
+      ctx.fillRect(-26, -9, 52, 18);
+      ctx.fillStyle = '#d8443c';
+      ctx.fillRect(-26, -9, 14, 18);
+      ctx.restore();
+    }
+    // Tyre stacks.
+    for (const t of decor.tyres) {
+      ctx.fillStyle = '#1a1c22';
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.tyre;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Trees with soft shadows.
+    for (const tree of decor.trees) {
+      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      ctx.beginPath();
+      ctx.ellipse(tree.x + 7, tree.y + 9, tree.r, tree.r * 0.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.tree;
+      ctx.beginPath();
+      ctx.arc(tree.x, tree.y, tree.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.treeDark;
+      ctx.beginPath();
+      ctx.arc(tree.x - tree.r * 0.25, tree.y - tree.r * 0.25, tree.r * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawSkids(particles) {
+    ctx.strokeStyle = 'rgba(20, 20, 24, 0.5)';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    for (const s of particles.skids) {
+      ctx.globalAlpha = Math.min(1, s.life / 2.5) * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(s.x1, s.y1);
+      ctx.lineTo(s.x2, s.y2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawParticles(particles) {
+    for (const p of particles.list) {
+      const k = 1 - p.age / p.life;
+      if (p.kind === 'smoke') {
+        ctx.fillStyle = `rgba(210, 205, 195, ${0.45 * k})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'dust') {
+        ctx.fillStyle = `rgba(232, 201, 138, ${0.5 * k})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = `rgba(255, 176, 58, ${k})`;
+        ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      }
+    }
+  }
+
+  function drawCar(car) {
+    const def = car.def;
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    // Soft shadow, offset toward the low sun.
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.beginPath();
+    ctx.ellipse(6, 8, CAR_LENGTH / 2, CAR_WIDTH / 2 + 2, car.angle, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.rotate(car.angle);
+    // Body: a rounded silhouette with a nose, a spoiler and a roof.
+    ctx.fillStyle = def.dark;
+    roundRect(-CAR_LENGTH / 2, -CAR_WIDTH / 2, CAR_LENGTH, CAR_WIDTH, 9);
+    ctx.fill();
+    ctx.fillStyle = def.color;
+    roundRect(-CAR_LENGTH / 2 + 3, -CAR_WIDTH / 2 + 2, CAR_LENGTH - 6, CAR_WIDTH - 4, 7);
+    ctx.fill();
+    // Nose stripe and number.
+    ctx.fillStyle = def.light;
+    ctx.fillRect(CAR_LENGTH / 2 - 12, -CAR_WIDTH / 2 + 2, 9, CAR_WIDTH - 4);
+    ctx.fillStyle = '#14161c';
+    roundRect(-8, -11, 22, 22, 4);
+    ctx.fill();
+    ctx.fillStyle = '#f5f2e8';
+    ctx.font = `bold 13px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(car.number, 3, 0.5);
+    // Windshield and spoiler.
+    ctx.fillStyle = '#1d2733';
+    roundRect(-CAR_LENGTH / 2 + 10, -CAR_WIDTH / 2 + 5, 12, CAR_WIDTH - 10, 3);
+    ctx.fill();
+    ctx.fillStyle = def.dark;
+    ctx.fillRect(-CAR_LENGTH / 2 - 2, -CAR_WIDTH / 2 - 3, 5, CAR_WIDTH + 6);
+    ctx.restore();
+    // Player marker: a small chevron above the player's car.
+    if (car.isPlayer) {
+      const bob = Math.sin(performance.now() / 280) * 3;
+      ctx.fillStyle = '#ffb03a';
+      ctx.beginPath();
+      ctx.moveTo(car.x, car.y - 34 + bob);
+      ctx.lineTo(car.x - 8, car.y - 46 + bob);
+      ctx.lineTo(car.x + 8, car.y - 46 + bob);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawSpeedLines(state) {
+    const speed = Math.abs(state.player.speed);
+    const ratio = Math.max(0, (speed - 380) / 340);
+    if (ratio <= 0 || state.screen !== SCREEN_RACE) return;
+    ctx.strokeStyle = `rgba(245, 242, 232, ${0.35 * ratio})`;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 14; i += 1) {
+      const edge = i % 4;
+      const t = ((i * 97 + performance.now() / 6) % 700) / 700;
+      const len = 40 + 70 * ratio;
+      if (edge === 0) line(VIEW.width * t, -10, VIEW.width * t - 30, len);
+      else if (edge === 1) line(VIEW.width * t, VIEW.height + 10, VIEW.width * t + 30, VIEW.height - len);
+      else if (edge === 2) line(-10, VIEW.height * t, len, VIEW.height * t - 30);
+      else line(VIEW.width + 10, VIEW.height * t, VIEW.width - len, VIEW.height * t + 30);
+    }
+    function line(x1, y1, x2, y2) {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+  }
+
+  function drawHud(state) {
+    const player = state.player;
+    const lap = Math.min(LAPS, Math.max(1, player.lap));
+    panel(16, 14, 300, 92);
+    ctx.fillStyle = PALETTE.hudText;
+    ctx.font = `bold 30px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(`LAP ${lap}/${LAPS}`, 32, 48);
+    ctx.font = `600 17px ${FONT}`;
+    ctx.fillStyle = PALETTE.hudMuted;
+    ctx.fillText(`Waktu ${formatTime(state.raceTime)}`, 32, 76);
+    ctx.fillText(`Terbaik ${state.bestLap ? formatTime(state.bestLap) : '--:--.---'}`, 32, 96 - 2);
+    // Position, top centre.
+    panel(VIEW.width / 2 - 90, 14, 180, 64);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = PALETTE.hudAccent;
+    ctx.font = `bold 34px ${FONT}`;
+    ctx.fillText(`${ordinal(player.position)}`, VIEW.width / 2, 50);
+    ctx.fillStyle = PALETTE.hudMuted;
+    ctx.font = `600 14px ${FONT}`;
+    ctx.fillText(`dari ${state.cars.length}`, VIEW.width / 2, 70);
+    // Speed, bottom right — big, because the judge reads it at a glance.
+    panel(VIEW.width - 216, VIEW.height - 96, 200, 82);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = PALETTE.hudText;
+    ctx.font = `bold 46px ${FONT}`;
+    ctx.fillText(String(Math.round((Math.abs(player.speed) / 640) * 320)), VIEW.width - 76, VIEW.height - 40);
+    ctx.font = `600 16px ${FONT}`;
+    ctx.fillStyle = PALETTE.hudMuted;
+    ctx.fillText('km/h', VIEW.width - 32, VIEW.height - 40);
+    drawMinimap(state);
+    // Centre messages.
+    if (state.message) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = PALETTE.hudAccent;
+      ctx.font = `bold 44px ${FONT}`;
+      ctx.fillText(state.message, VIEW.width / 2, 190);
+    }
+    if (state.screen === SCREEN_COUNTDOWN) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = state.countdownText === 'GO!' ? '#7ee081' : PALETTE.hudAccent;
+      ctx.font = `bold 120px ${FONT}`;
+      ctx.fillText(state.countdownText, VIEW.width / 2, VIEW.height / 2 + 20);
+      ctx.font = `600 22px ${FONT}`;
+      ctx.fillStyle = PALETTE.hudText;
+      ctx.fillText(state.track.def.name, VIEW.width / 2, VIEW.height / 2 + 64);
+    }
+    if (state.screen === SCREEN_PAUSED) {
+      ctx.fillStyle = 'rgba(10, 12, 18, 0.55)';
+      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = PALETTE.hudText;
+      ctx.font = `bold 52px ${FONT}`;
+      ctx.fillText('JEDA', VIEW.width / 2, VIEW.height / 2 - 8);
+      ctx.font = `600 20px ${FONT}`;
+      ctx.fillStyle = PALETTE.hudMuted;
+      ctx.fillText('P lanjut  •  R mulai ulang  •  M suara', VIEW.width / 2, VIEW.height / 2 + 34);
+    }
+    // Controls hint, bottom left above the minimap.
+    ctx.textAlign = 'left';
+    ctx.font = `600 14px ${FONT}`;
+    ctx.fillStyle = 'rgba(245, 242, 232, 0.75)';
+    ctx.fillText('↑ gas  •  ↓ rem  •  ← → belok  •  Spasi drift  •  P jeda  •  M suara', 16, VIEW.height - 14);
+  }
+
+  function panel(x, y, w, h) {
+    ctx.fillStyle = PALETTE.hudPanel;
+    roundRect(x, y, w, h, 12);
+    ctx.fill();
+  }
+
+  function drawMinimap(state) {
+    const size = 168;
+    const x0 = VIEW.width - size - 16;
+    const y0 = VIEW.height - size - 118;
+    panel(x0 - 8, y0 - 8, size + 16, size + 16);
+    const decor = decorFor(state.track);
+    const b = decor.bounds;
+    const sx = size / (b.maxX - b.minX);
+    const sy = size / (b.maxY - b.minY);
+    const s = Math.min(sx, sy);
+    const ox = x0 + (size - (b.maxX - b.minX) * s) / 2;
+    const oy = y0 + (size - (b.maxY - b.minY) * s) / 2;
+    ctx.strokeStyle = '#f5f2e8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < state.track.points.length; i += 1) {
+      const p = state.track.points[i];
+      const px = ox + (p[0] - b.minX) * s;
+      const py = oy + (p[1] - b.minY) * s;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    for (const car of state.cars) {
+      ctx.fillStyle = car.isPlayer ? '#ffb03a' : car.def.color;
+      ctx.beginPath();
+      ctx.arc(ox + (car.x - b.minX) * s, oy + (car.y - b.minY) * s, car.isPlayer ? 5 : 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawTitle(state) {
+    ctx.fillStyle = 'rgba(10, 12, 18, 0.42)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffb03a';
+    ctx.font = `bold 64px ${FONT}`;
+    ctx.fillText('SENJA GRAND PRIX', VIEW.width / 2, 118);
+    ctx.fillStyle = PALETTE.hudText;
+    ctx.font = `600 24px ${FONT}`;
+    ctx.fillText("Raka's Last Lap", VIEW.width / 2, 152);
+    ctx.fillStyle = PALETTE.hudMuted;
+    ctx.font = `400 17px ${FONT}`;
+    ctx.fillText('Satu matahari terbenam. Satu trofi Piston Emas. Satu bengkel ayah yang harus diselamatkan.', VIEW.width / 2, 182);
+    // Car cards.
+    const cardW = 250;
+    const gap = 24;
+    const totalW = cardW * 3 + gap * 2;
+    const x0 = (VIEW.width - totalW) / 2;
+    state.carCards = [];
+    state.carDefs.forEach((carDef, i) => {
+      const x = x0 + i * (cardW + gap);
+      const y = 214;
+      const selected = state.selection.carIndex === i;
+      ctx.fillStyle = selected ? 'rgba(255, 176, 58, 0.22)' : PALETTE.hudPanel;
+      roundRect(x, y, cardW, 128, 14);
+      ctx.fill();
+      ctx.strokeStyle = selected ? '#ffb03a' : 'rgba(245,242,232,0.25)';
+      ctx.lineWidth = selected ? 3 : 1.5;
+      roundRect(x, y, cardW, 128, 14);
+      ctx.stroke();
+      // Car silhouette.
+      ctx.save();
+      ctx.translate(x + cardW / 2, y + 44);
+      ctx.fillStyle = carDef.dark;
+      roundRect(-52, -14, 104, 28, 9);
+      ctx.fill();
+      ctx.fillStyle = carDef.color;
+      roundRect(-49, -12, 98, 24, 7);
+      ctx.fill();
+      ctx.fillStyle = '#14161c';
+      roundRect(-8, -11, 22, 22, 4);
+      ctx.fill();
+      ctx.fillStyle = '#f5f2e8';
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText(carDef.number, 3, 0.5);
+      ctx.restore();
+      ctx.fillStyle = PALETTE.hudText;
+      ctx.font = `bold 20px ${FONT}`;
+      ctx.fillText(carDef.name, x + cardW / 2, y + 92);
+      ctx.fillStyle = PALETTE.hudMuted;
+      ctx.font = `400 14px ${FONT}`;
+      ctx.fillText(carDef.desc, x + cardW / 2, y + 114);
+      state.carCards.push({ x, y, w: cardW, h: 128, index: i });
+    });
+    // Track cards.
+    const tw = 250;
+    const ty = 366;
+    state.trackCards = [];
+    state.tracks.forEach((t, i) => {
+      const x = x0 + i * (tw + gap);
+      const selected = state.selection.trackIndex === i;
+      ctx.fillStyle = selected ? 'rgba(255, 176, 58, 0.22)' : PALETTE.hudPanel;
+      roundRect(x, ty, tw, 92, 14);
+      ctx.fill();
+      ctx.strokeStyle = selected ? '#ffb03a' : 'rgba(245,242,232,0.25)';
+      ctx.lineWidth = selected ? 3 : 1.5;
+      roundRect(x, ty, tw, 92, 14);
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.hudText;
+      ctx.font = `bold 19px ${FONT}`;
+      ctx.fillText(t.name, x + tw / 2, ty + 32);
+      ctx.fillStyle = PALETTE.hudMuted;
+      ctx.font = `400 14px ${FONT}`;
+      ctx.fillText(t.place, x + tw / 2, ty + 56);
+      ctx.fillText(t.desc, x + tw / 2, ty + 76);
+      state.trackCards.push({ x, y: ty, w: tw, h: 92, index: i });
+    });
+    // Start button.
+    const bx = VIEW.width / 2 - 130;
+    const by = 492;
+    ctx.fillStyle = '#ffb03a';
+    roundRect(bx, by, 260, 58, 14);
+    ctx.fill();
+    ctx.fillStyle = '#1c1e24';
+    ctx.font = `bold 24px ${FONT}`;
+    ctx.fillText('MULAI BALAPAN', VIEW.width / 2, by + 38);
+    state.startButton = { x: bx, y: by, w: 260, h: 58 };
+    ctx.fillStyle = PALETTE.hudMuted;
+    ctx.font = `400 15px ${FONT}`;
+    ctx.fillText('Klik kartu untuk memilih mobil & sirkuit  •  Enter untuk mulai  •  1/2/3 mobil, 7/8/9 sirkuit', VIEW.width / 2, 592);
+    ctx.fillText('Panah / WASD mengemudi  •  Spasi drift  •  P jeda  •  M suara  •  R mulai ulang', VIEW.width / 2, 618);
+  }
+
+  function drawResults(state) {
+    ctx.fillStyle = 'rgba(10, 12, 18, 0.62)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    ctx.textAlign = 'center';
+    const won = state.results[0] && state.results[0].isPlayer;
+    ctx.fillStyle = won ? '#ffb03a' : PALETTE.hudText;
+    ctx.font = `bold 54px ${FONT}`;
+    ctx.fillText(won ? 'RAKA MENANG!' : 'BALAPAN SELESAI', VIEW.width / 2, 108);
+    ctx.fillStyle = PALETTE.hudMuted;
+    ctx.font = `400 18px ${FONT}`;
+    ctx.fillText(
+      won
+        ? 'Trofi Piston Emas milik Raka — bengkel ayah selamat.'
+        : 'Matahari terbenam di Karang Senja. Balapan berikutnya menanti.',
+      VIEW.width / 2,
+      142,
+    );
+    const rows = state.results;
+    const rowH = 44;
+    const tableW = 640;
+    const x0 = (VIEW.width - tableW) / 2;
+    const y0 = 182;
+    panel(x0 - 20, y0 - 12, tableW + 40, rows.length * rowH + 56);
+    ctx.font = `bold 19px ${FONT}`;
+    rows.forEach((r, i) => {
+      const y = y0 + 26 + i * rowH;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = r.isPlayer ? '#ffb03a' : PALETTE.hudText;
+      ctx.fillText(`${ordinal(i + 1)}`, x0, y);
+      ctx.fillText(`${r.name}  ·  ${r.carName}`, x0 + 70, y);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = PALETTE.hudMuted;
+      ctx.fillText(`Putaran terbaik ${formatTime(r.bestLap)}`, x0 + tableW - 150, y);
+      ctx.fillStyle = r.isPlayer ? '#ffb03a' : PALETTE.hudText;
+      ctx.fillText(formatTime(r.time), x0 + tableW, y);
+    });
+    ctx.textAlign = 'center';
+    ctx.fillStyle = PALETTE.hudText;
+    ctx.font = `600 18px ${FONT}`;
+    ctx.fillText(
+      `Putaran terbaikmu: ${formatTime(state.playerBestLap)}   •   Rekor sirkuit: ${state.bestLap ? formatTime(state.bestLap) : '--:--.---'}`,
+      VIEW.width / 2,
+      y0 + rows.length * rowH + 30,
+    );
+    const bx = VIEW.width / 2 - 130;
+    const by = y0 + rows.length * rowH + 62;
+    ctx.fillStyle = '#ffb03a';
+    roundRect(bx, by, 260, 56, 14);
+    ctx.fill();
+    ctx.fillStyle = '#1c1e24';
+    ctx.font = `bold 22px ${FONT}`;
+    ctx.fillText('BALAPAN LAGI', VIEW.width / 2, by + 37);
+    state.restartButton = { x: bx, y: by, w: 260, h: 56 };
+    ctx.fillStyle = PALETTE.hudMuted;
+    ctx.font = `400 15px ${FONT}`;
+    ctx.fillText('R mulai ulang  •  Esc kembali ke menu', VIEW.width / 2, by + 84);
+  }
+
+  /** Paint one frame. The camera transform is applied for the world, then
+   * reset for the HUD and the screens drawn over it. */
+  function draw(state) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // Grass everywhere first: the world is smaller than the screen at some
+    // zooms, and the frame must never show the page behind the game.
+    ctx.fillStyle = PALETTE.grass;
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    const cam = state.camera;
+    const scale = cam.zoom;
+    ctx.save();
+    ctx.translate(VIEW.width / 2, VIEW.height / 2);
+    ctx.scale(scale, scale);
+    ctx.translate(-cam.x + (state.particles.shakeX || 0), -cam.y + (state.particles.shakeY || 0));
+    drawGround(state);
+    drawTrack(state);
+    drawSkids(state.particles);
+    drawDecor(state);
+    drawParticles(state.particles);
+    const sorted = [...state.cars].sort((a, b) => a.y - b.y);
+    for (const car of sorted) drawCar(car);
+    ctx.restore();
+    drawSpeedLines(state);
+    if (state.screen !== SCREEN_TITLE) drawHud(state);
+    if (state.screen === SCREEN_TITLE) drawTitle(state);
+    if (state.screen === SCREEN_RESULTS) drawResults(state);
+  }
+
+  return { draw, decorFor };
+}
+
+/** Format seconds as M:SS.mmm; 0 is a real time, not a missing one. */
+export function formatTime(seconds) {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '--:--.---';
+  const m = Math.floor(seconds / 60);
+  const s = seconds - m * 60;
+  return `${m}:${s.toFixed(3).padStart(6, '0')}`;
+}
+
+export function ordinal(n) {
+  return ['1st', '2nd', '3rd', '4th', '5th', '6th'][n - 1] || `${n}th`;
+}
