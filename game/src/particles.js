@@ -66,6 +66,26 @@ export function spawnDust(particles, x, y, amount = 1) {
   }
 }
 
+/** Exhaust flames for a nitro burst: hot orange cores with yellow tips,
+ * thrown backwards from the tailpipe, gone in a blink. */
+export function spawnFlame(particles, x, y, angle, amount = 1) {
+  for (let i = 0; i < amount; i += 1) {
+    if (particles.list.length >= MAX_PARTICLES) return;
+    const back = angle + Math.PI + (seeded() - 0.5) * 0.5;
+    const sp = 120 + seeded() * 160;
+    particles.list.push({
+      kind: 'flame',
+      x: x + (seeded() - 0.5) * 8,
+      y: y + (seeded() - 0.5) * 8,
+      vx: Math.cos(back) * sp,
+      vy: Math.sin(back) * sp,
+      life: 0.16 + seeded() * 0.14,
+      age: 0,
+      size: 7 + seeded() * 8,
+    });
+  }
+}
+
 /** Record a skid segment between a tyre's last and current positions. The
  * marks now live 8 seconds, so a drifted corner stays readable long after
  * the car that made it. */

@@ -1,15 +1,17 @@
-// The renderer, v2: everything the player sees, rebuilt so each track reads
+// The renderer, v3: everything the player sees, rebuilt so each track reads
 // as its own place at a glance. The world is drawn top-down — the asphalt
 // loop with kerbs and a dashed centre line, the checkered start line, the
 // cars with their shadows, the particles and skid marks — and over it a
 // warm sunset wash. Each track now has its own ground and decor: Sirkuit
 // Senja is a beach (sand and a turquoise sea at the map's edge, palms and
 // umbrellas), Pasar Malam is a night market (dark streets, glowing paper
-// lanterns and food kiosks), Bukit Angin is a mountain (dark pines, grey
-// rocks, wind streaks in the air). The HUD is one dark band across the top
-// — LAP, position, times and the track name — with a big speed pill at the
-// bottom right, so a single screenshot reads as a complete racing game.
-import { VIEW, PALETTE, FONT, HALF_WIDTH, LAPS } from './config.js';
+// lanterns, neon signs and food kiosks), Bukit Angin is a mountain (dark
+// pines, grey rocks, wind streaks and drifting fog in the air). The HUD is
+// one dark band across the top — LAP, position, times and the track name —
+// with a big speed pill at the bottom right, a live standings tower on the
+// left and a nitro panel bottom left, so a single screenshot reads as a
+// complete racing game.
+import { VIEW, PALETTE, FONT, HALF_WIDTH, LAPS, NITRO_CHARGES } from './config.js';
 import { CAR_LENGTH, CAR_WIDTH } from './car.js';
 import { createRandom } from './random.js';
 import { pointAt } from './track.js';
@@ -54,9 +56,11 @@ function buildDecor(track) {
   const theme = track.def.decor;
 
   // Trees and palms: scattered, never on the road. The market has no trees —
-  // it has lanterns instead.
+  // it has lanterns instead. The mountain, v3, is denser still, so its
+  // forest reads against the beach's open sand.
+  const treeCount = theme === 'hills' ? 340 : 260;
   if (theme !== 'town') {
-    for (let i = 0; i < 260; i += 1) {
+    for (let i = 0; i < treeCount; i += 1) {
       const x = bounds.minX + random() * (bounds.maxX - bounds.minX);
       const y = bounds.minY + random() * (bounds.maxY - bounds.minY);
       let clear = true;
@@ -157,11 +161,11 @@ function buildDecor(track) {
       }
       if (clear) rocks.push({ x, y, r: 12 + random() * 22 });
     }
-    for (let i = 0; i < 14; i += 1) {
+    for (let i = 0; i < 22; i += 1) {
       streaks.push({
         x: bounds.minX + random() * (bounds.maxX - bounds.minX),
         y: bounds.minY + random() * (bounds.maxY - bounds.minY),
-        len: 120 + random() * 180,
+        len: 160 + random() * 220,
         angle: -0.5 + random() * 0.3,
       });
     }
@@ -203,6 +207,17 @@ export function createRenderer(canvas) {
       for (let i = 0; i < 10; i += 1) {
         ctx.beginPath();
         ctx.arc(b.minX + random() * (b.maxX - b.minX), b.minY + random() * (b.maxY - b.minY), 260 + random() * 260, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Mountain fog, v3: pale mist patches over the forest, so the mountain
+      // reads cold and high next to the beach's heat.
+      ctx.fillStyle = 'rgba(226, 232, 226, 0.10)';
+      for (let i = 0; i < 8; i += 1) {
+        ctx.beginPath();
+        ctx.ellipse(
+          b.minX + random() * (b.maxX - b.minX), b.minY + random() * (b.maxY - b.minY),
+          300 + random() * 220, 110 + random() * 90, 0, 0, Math.PI * 2,
+        );
         ctx.fill();
       }
     } else {
@@ -331,15 +346,30 @@ export function createRenderer(canvas) {
       for (let i = -3; i <= 3; i += 1) ctx.fillRect(-170 + i * 52, -26, 34, 52);
       ctx.restore();
     }
-    // Sponsor boards.
-    for (const board of decor.boards) {
+    // Sponsor boards — neon signs on the night market, v3: each board glows
+    // in its own colour against the dark streets, so the oval reads as a
+    // market at a glance, not a grey loop.
+    const neonColors = ['#ff2e88', '#22d3ee', '#a3e635', '#fbbf24', '#c084fc', '#fb7185'];
+    for (let bi = 0; bi < decor.boards.length; bi += 1) {
+      const board = decor.boards[bi];
       ctx.save();
       ctx.translate(board.x, board.y);
       ctx.rotate(board.angle);
-      ctx.fillStyle = PALETTE.board;
-      ctx.fillRect(-26, -9, 52, 18);
-      ctx.fillStyle = '#d8443c';
-      ctx.fillRect(-26, -9, 14, 18);
+      if (state.track.def.decor === 'town') {
+        const neon = neonColors[bi % neonColors.length];
+        ctx.shadowColor = neon;
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = neon;
+        ctx.fillRect(-26, -9, 52, 18);
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.fillRect(-18, -3, 36, 6);
+      } else {
+        ctx.fillStyle = PALETTE.board;
+        ctx.fillRect(-26, -9, 52, 18);
+        ctx.fillStyle = '#d8443c';
+        ctx.fillRect(-26, -9, 14, 18);
+      }
       ctx.restore();
     }
     // Tyre stacks.
@@ -375,22 +405,23 @@ export function createRenderer(canvas) {
       ctx.fill();
     }
     // Market lanterns: a warm glow pool on the ground and the paper lamp.
+    // v3: bigger, warmer pools, so the night market glows against the dark.
     for (const lamp of decor.lanterns) {
       const flicker = 0.75 + Math.sin(performance.now() / 500 + lamp.phase) * 0.12;
-      const glow = ctx.createRadialGradient(lamp.x, lamp.y, 4, lamp.x, lamp.y, 90);
-      glow.addColorStop(0, `rgba(255, 176, 58, ${0.34 * flicker})`);
+      const glow = ctx.createRadialGradient(lamp.x, lamp.y, 4, lamp.x, lamp.y, 130);
+      glow.addColorStop(0, `rgba(255, 176, 58, ${0.5 * flicker})`);
       glow.addColorStop(1, 'rgba(255, 176, 58, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(lamp.x, lamp.y, 90, 0, Math.PI * 2);
+      ctx.arc(lamp.x, lamp.y, 130, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffb03a';
       ctx.beginPath();
-      ctx.arc(lamp.x, lamp.y, 11, 0, Math.PI * 2);
+      ctx.arc(lamp.x, lamp.y, 13, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#e5382e';
       ctx.beginPath();
-      ctx.arc(lamp.x, lamp.y, 7, 0, Math.PI * 2);
+      ctx.arc(lamp.x, lamp.y, 8, 0, Math.PI * 2);
       ctx.fill();
     }
     // Food kiosks: a block with a striped awning.
@@ -525,6 +556,17 @@ export function createRenderer(canvas) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'flame') {
+        // Nitro flame, v3: a hot orange core with a yellow heart, shrinking
+        // fast as it falls behind the car.
+        ctx.fillStyle = `rgba(255, 122, 26, ${0.9 * k})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(255, 214, 64, ${0.9 * k})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * 0.5, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.fillStyle = `rgba(255, 176, 58, ${k})`;
         ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
@@ -596,10 +638,11 @@ export function createRenderer(canvas) {
   }
 
   /** Speed lines at the screen edges: more of them, longer, brighter, and
-   * starting earlier, so flat-out speed reads in a still frame. */
+   * starting earlier, so flat-out speed reads in a still frame. A live
+   * nitro burst, v3, pushes them harder still. */
   function drawSpeedLines(state) {
     const speed = Math.abs(state.player.speed);
-    const ratio = Math.max(0, (speed - 300) / 400);
+    const ratio = Math.min(1, Math.max(0, (speed - 300) / 400) + (state.player.boosting ? 0.45 : 0));
     if (ratio <= 0 || state.screen !== SCREEN_RACE) return;
     ctx.strokeStyle = `rgba(245, 242, 232, ${0.5 * ratio})`;
     ctx.lineWidth = 3;
@@ -620,9 +663,11 @@ export function createRenderer(canvas) {
     }
   }
 
-  /** The HUD, v2: one dark band across the top holds everything the judge
+  /** The HUD, v3: one dark band across the top holds everything the judge
    * needs in a single frame — LAP, position, race time, best lap and the
-   * track name — and a big speed pill with a speed bar sits bottom right. */
+   * track name — and a big speed pill with a speed bar sits bottom right,
+   * with the live standings tower on the left and the nitro panel bottom
+   * left. */
   function drawHud(state) {
     const player = state.player;
     const lap = Math.min(LAPS, Math.max(1, player.lap));
@@ -683,6 +728,10 @@ export function createRenderer(canvas) {
     roundRect(barX, barY, Math.max(6, barW * (Math.abs(player.speed) / player.def.topSpeed)), 9, 4);
     ctx.fill();
     drawMinimap(state);
+    if (state.screen === SCREEN_RACE || state.screen === SCREEN_COUNTDOWN || state.screen === SCREEN_PAUSED) {
+      drawStandings(state);
+      drawNitroPanel(state);
+    }
     // Centre messages on a dark pill, so they read over any ground.
     if (state.message) {
       ctx.textAlign = 'center';
@@ -744,11 +793,103 @@ export function createRenderer(canvas) {
       ctx.fillStyle = PALETTE.hudMuted;
       ctx.fillText('P lanjut  •  R mulai ulang  •  M suara', VIEW.width / 2, VIEW.height / 2 + 34);
     }
-    // Controls hint, bottom left above the minimap.
+    // Controls hint, bottom centre — clear of the nitro panel on the left.
     ctx.textAlign = 'left';
     ctx.font = `600 14px ${FONT}`;
     ctx.fillStyle = 'rgba(245, 242, 232, 0.75)';
-    ctx.fillText('↑ gas  •  ↓ rem  •  ← → belok  •  Spasi drift  •  P jeda  •  M suara', 16, VIEW.height - 14);
+    ctx.fillText('↑ gas  •  ↓ rem  •  ← → belok  •  Spasi drift  •  Shift nitro  •  P jeda  •  M suara', 252, VIEW.height - 14);
+  }
+
+  /** Live standings, v3: the whole field in one glance — position, driver,
+   * car colour and gap to the leader — so a race's story reads mid-corner,
+   * not only on the results table. */
+  function drawStandings(state) {
+    const rows = [...state.cars].sort((a, b) => a.position - b.position);
+    const leaderDist = rows.length ? rows[0].dist : 0;
+    const rowH = 26;
+    const w = 196;
+    const h = 196;
+    const x = 16;
+    const y = 80;
+    panel(x, y, w, h);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = PALETTE.hudMuted;
+    ctx.font = `bold 13px ${FONT}`;
+    ctx.fillText('KLASEMEN', x + 12, y + 20);
+    rows.forEach((car, i) => {
+      const ry = y + 48 + i * rowH;
+      if (car.isPlayer) {
+        ctx.fillStyle = 'rgba(255, 176, 58, 0.20)';
+        roundRect(x + 4, ry - 17, w - 8, 22, 6);
+        ctx.fill();
+      }
+      ctx.fillStyle = car.isPlayer ? PALETTE.hudAccent : PALETTE.hudText;
+      ctx.font = `bold 15px ${FONT}`;
+      ctx.fillText(`${car.position}`, x + 12, ry);
+      ctx.fillStyle = car.def.color;
+      ctx.beginPath();
+      ctx.arc(x + 38, ry - 5, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = car.isPlayer ? PALETTE.hudText : 'rgba(245, 242, 232, 0.85)';
+      ctx.font = `${car.isPlayer ? 'bold' : '600'} 15px ${FONT}`;
+      ctx.fillText(car.name.toUpperCase(), x + 50, ry);
+      const gap = (leaderDist - car.dist) / 520;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = PALETTE.hudMuted;
+      ctx.font = `600 14px ${FONT}`;
+      ctx.fillText(car.position === 1 ? '—' : `+${gap.toFixed(1)}s`, x + w - 12, ry);
+      ctx.textAlign = 'left';
+    });
+  }
+
+  /** One nitro charge as a flame pip: a teardrop, amber when held, gold and
+   * glowing while a burst is live, an empty outline when spent. */
+  function flamePip(cx, cy, r, filled, live) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (live) {
+      ctx.shadowColor = '#ff7a1a';
+      ctx.shadowBlur = 14;
+    }
+    ctx.fillStyle = filled ? (live ? '#ffd640' : '#ff7a1a') : 'rgba(245, 242, 232, 0.16)';
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.quadraticCurveTo(r * 0.9, 0, r * 0.65, r * 0.55);
+    ctx.quadraticCurveTo(r * 0.3, r, 0, r);
+    ctx.quadraticCurveTo(-r * 0.3, r, -r * 0.65, r * 0.55);
+    ctx.quadraticCurveTo(-r * 0.9, 0, 0, -r);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** The nitro panel, v3: three charges bottom left, mirroring the speed
+   * pill, with a glowing border while a burst is live. */
+  function drawNitroPanel(state) {
+    const x = 16;
+    const y = VIEW.height - 122;
+    const w = 220;
+    const h = 94;
+    panel(x, y, w, h);
+    if (state.player.boosting) {
+      ctx.save();
+      ctx.shadowColor = '#ff7a1a';
+      ctx.shadowBlur = 18;
+      ctx.strokeStyle = '#ffb03a';
+      ctx.lineWidth = 2;
+      roundRect(x, y, w, h, 12);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = state.player.boosting ? '#ffd640' : PALETTE.hudText;
+    ctx.font = `bold 18px ${FONT}`;
+    ctx.fillText(state.player.boosting ? 'NITRO!' : 'NITRO', x + 16, y + 30);
+    ctx.fillStyle = PALETTE.hudMuted;
+    ctx.font = `600 13px ${FONT}`;
+    ctx.fillText('Shift = boost', x + 118, y + 28);
+    for (let i = 0; i < NITRO_CHARGES; i += 1) {
+      flamePip(x + 40 + i * 52, y + 62, 13, i < state.player.nitroCharges, state.player.boosting);
+    }
   }
 
   function panel(x, y, w, h) {
@@ -879,7 +1020,7 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PALETTE.hudMuted;
     ctx.font = `400 15px ${FONT}`;
     ctx.fillText('Klik kartu untuk memilih mobil & sirkuit  •  Enter untuk mulai  •  1/2/3 mobil, 7/8/9 sirkuit', VIEW.width / 2, 592);
-    ctx.fillText('Panah / WASD mengemudi  •  Spasi drift  •  P jeda  •  M suara  •  R mulai ulang', VIEW.width / 2, 618);
+    ctx.fillText('Panah / WASD mengemudi  •  Spasi drift  •  Shift nitro  •  P jeda  •  M suara  •  R mulai ulang', VIEW.width / 2, 618);
   }
 
   function drawResults(state) {

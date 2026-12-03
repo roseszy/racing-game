@@ -1,4 +1,4 @@
-// The screenshot scenes behind ?shot=cover|start|play|end, v2. Each one plays
+// The screenshot scenes behind ?shot=cover|start|play|end, v3. Each one plays
 // the real rules forward from a fresh race for a fixed number of steps,
 // steered by the AI autopilot, so the frame is what a real race looks like
 // and the same seed always gives the same frame. The cover, v2, no longer
@@ -8,13 +8,15 @@
 // straight: the checkered line, the player's car big in frame, rivals
 // bunched behind, drift smoke and fresh skid marks behind the leader, and
 // the HUD band reading LAP 2/3 with the speed pill — track, car, lap,
-// speed and finish line in one frame.
-import { STEP } from './config.js';
+// speed and finish line in one frame. v3 adds a live nitro burst to the
+// cover and play scenes: flames at the tailpipe and the nitro panel showing
+// two charges left, so the new system reads in the hero frame too.
+import { NITRO_CHARGES, NITRO_SECONDS, STEP } from './config.js';
 import { driveAi } from './ai.js';
 import { stepCar } from './car.js';
 import { frameOverview, startRace, stepWorld } from './world.js';
 import { SCREEN_COUNTDOWN, SCREEN_RACE, SCREEN_RESULTS } from './render.js';
-import { addSkid, spawnSmoke } from './particles.js';
+import { addSkid, spawnFlame, spawnSmoke } from './particles.js';
 
 const SAMPLE = STEP;
 /** Seconds of autopilot racing before the play scene freezes. */
@@ -66,6 +68,19 @@ function stageDriftBurst(state) {
   player.drifting = true;
 }
 
+/** Stage a nitro burst the camera can see, v3: one charge spent, the burst
+ * live, flames at the tailpipe — so the hero frame shows the new system,
+ * not just the old drift. */
+function stageNitroBurst(state) {
+  const player = state.player;
+  player.nitroCharges = NITRO_CHARGES - 1;
+  player.nitroActive = NITRO_SECONDS;
+  player.boosting = true;
+  const rearX = player.x - Math.cos(player.angle) * 20;
+  const rearY = player.y - Math.sin(player.angle) * 20;
+  spawnFlame(state.particles, rearX, rearY, player.angle, 10);
+}
+
 /**
  * Stage the named scene on `state` and return the screen to draw. The state
  * is left in the staged race, ready for the renderer; the camera is set by
@@ -106,6 +121,7 @@ export function stageShot(name, state) {
         car.position = i + 1;
       });
       stageDriftBurst(state);
+      stageNitroBurst(state);
       // Close camera on the start straight: the player just past the line,
       // the pack behind, the checkered band in frame.
       const player = state.player;
@@ -126,6 +142,8 @@ export function stageShot(name, state) {
       sorted.forEach((car, i) => {
         car.position = i + 1;
       });
+      stageDriftBurst(state);
+      stageNitroBurst(state);
       state.camera.x = state.player.x;
       state.camera.y = state.player.y;
       state.camera.zoom = 0.85;

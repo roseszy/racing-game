@@ -8,7 +8,7 @@ import { buildTrack } from './track.js';
 import { collideCars, createCar, placeOnGrid, stepCar } from './car.js';
 import { driveAi } from './ai.js';
 import {
-  addShake, createParticles, spawnDust, spawnSmoke, spawnSparks, stepParticles, addSkid,
+  addShake, createParticles, spawnDust, spawnFlame, spawnSmoke, spawnSparks, stepParticles, addSkid,
 } from './particles.js';
 import {
   SCREEN_COUNTDOWN, SCREEN_PAUSED, SCREEN_RACE, SCREEN_RESULTS, SCREEN_TITLE,
@@ -232,7 +232,7 @@ function buildResults(state) {
 
 /**
  * One fixed step of the world. `input` is the player's { throttle, brake,
- * steer, drift }; the AI drives itself. Called 60 times a second by main.js.
+ * steer, drift, nitro }; the AI drives itself. Called 60 times a second by main.js.
  */
 export function stepWorld(state, input, dt = STEP) {
   if (state.screen === SCREEN_COUNTDOWN) {
@@ -285,16 +285,22 @@ export function stepWorld(state, input, dt = STEP) {
   if (state.player.drifting && Math.abs(state.player.speed) > 300) {
     addShake(state.particles, 2.5, 0.15);
   }
+  // A live nitro burst kicks the camera wider and rattles it: the burst
+  // should feel like a burst, not a number going up.
+  if (state.player.boosting) {
+    addShake(state.particles, 2, 0.12);
+  }
 
   // The camera chases the player with a little look-ahead, and zooms out a
-  // touch at full speed so the road ahead stays visible.
+  // touch at full speed so the road ahead stays visible — further still
+  // while a nitro burst is live, so the extra speed has somewhere to go.
   const player = state.player;
   const look = 0.22;
   const tx = player.x + Math.cos(player.angle) * player.speed * look;
   const ty = player.y + Math.sin(player.angle) * player.speed * look;
   state.camera.x += (tx - state.camera.x) * Math.min(1, dt * 5);
   state.camera.y += (ty - state.camera.y) * Math.min(1, dt * 5);
-  const targetZoom = RACE_ZOOM - Math.min(0.1, Math.abs(player.speed) / 6400);
+  const targetZoom = RACE_ZOOM - Math.min(0.1, Math.abs(player.speed) / 6400) - (player.boosting ? 0.06 : 0);
   state.camera.zoom += (targetZoom - state.camera.zoom) * Math.min(1, dt * 2);
   state.camera.mode = 'race';
 
@@ -315,12 +321,17 @@ export function stepWorld(state, input, dt = STEP) {
   }
 }
 
-/** Smoke, dust, sparks and skid marks for one car this step. */
+/** Smoke, dust, sparks, skid marks and nitro flames for one car this step. */
 function emitCarEffects(state, car) {
   const rearX = car.x - Math.cos(car.angle) * 20;
   const rearY = car.y - Math.sin(car.angle) * 20;
   const px = Math.cos(car.angle + Math.PI / 2);
   const py = Math.sin(car.angle + Math.PI / 2);
+  if (car.boosting) {
+    // Flames from the tailpipe, every step of the burst — the burst must
+    // read in a still frame as well as in motion.
+    spawnFlame(state.particles, rearX, rearY, car.angle, 3);
+  }
   if (car.drifting) {
     spawnSmoke(state.particles, rearX + px * 12, rearY + py * 12, 3);
     spawnSmoke(state.particles, rearX - px * 12, rearY - py * 12, 3);

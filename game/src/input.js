@@ -1,7 +1,8 @@
-// Keyboard and mouse: arrows/WASD to drive, Space to drift, P to pause,
-// M to mute, R to restart, Enter to start, Esc back to the menu. The mouse
-// clicks the title screen's cards and buttons; the renderer fills in their
-// rectangles each frame it draws them, and this module reads them back.
+// Keyboard and mouse: arrows/WASD to drive, Space to drift, Shift for
+// nitro, P to pause, M to mute, R to restart, Enter to start, Esc back to
+// the menu. The mouse clicks the title screen's cards and buttons; the
+// renderer fills in their rectangles each frame it draws them, and this
+// module reads them back.
 import { SCREEN_PAUSED, SCREEN_RACE, SCREEN_RESULTS, SCREEN_TITLE } from './render.js';
 
 export const ACTION_PAUSE = 'pause';
@@ -25,7 +26,7 @@ const KEY_ACTIONS = {
  */
 export function createInput(onAction) {
   const input = {
-    drive: { throttle: 0, brake: 0, steer: 0, drift: false },
+    drive: { throttle: 0, brake: 0, steer: 0, drift: false, nitro: false },
     keys: new Set(),
   };
   const held = new Set();
@@ -39,6 +40,7 @@ export function createInput(onAction) {
     input.drive.brake = down ? 1 : 0;
     input.drive.steer = (left ? -1 : 0) + (right ? 1 : 0);
     input.drive.drift = held.has('Space');
+    input.drive.nitro = held.has('ShiftLeft') || held.has('ShiftRight');
   }
 
   window.addEventListener('keydown', (event) => {

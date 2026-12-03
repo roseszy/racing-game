@@ -15,7 +15,7 @@ const LOOKAHEAD_SPEED = 0.42;
 const RUBBER_BAND = 0.055;
 
 /**
- * The input for one AI car this step: { throttle, brake, steer, drift }.
+ * The input for one AI car this step: { throttle, brake, steer, drift, nitro }.
  * `playerDist` is the player's race distance, for the rubber band; pass null
  * for the screenshot autopilot, which races alone against its own pace.
  */
@@ -64,7 +64,13 @@ export function driveAi(car, track, cars, playerDist) {
   }
   // Drift only through the hairpin, when the car is already pointing in.
   const drift = Math.abs(corner) > 0.55 && speed > 300 && Math.abs(headingError) < 0.5;
-  return { throttle, brake, steer, drift };
+  // Nitro, v3: burn a charge on a straight when behind the player, never in
+  // a corner — the AI's comeback tool, and the reason a rival's exhaust
+  // sometimes flares in the mirror. stepCar gates the charges and cooldown,
+  // so this is only ever a request.
+  const behind = playerDist !== null && playerDist !== undefined && car.dist < playerDist - 150;
+  const nitro = !drift && Math.abs(corner) < 0.12 && speed > 420 && (behind || playerDist === null);
+  return { throttle, brake, steer, drift, nitro };
 }
 
 /** The car directly ahead of `car` on the road, if one is close. */

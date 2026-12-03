@@ -12,6 +12,17 @@ export const VIEW = { width: 1280, height: 720 };
 /** Laps in a race. */
 export const LAPS = 3;
 
+/** Nitro boost, v3: three charges a race, each a short burst of extra top
+ * speed and acceleration. Shift (either one) fires it; the AI fires its own
+ * on the straights when it is behind. */
+export const NITRO_CHARGES = 3;
+export const NITRO_SECONDS = 1.8;
+export const NITRO_TOP_MULT = 1.35;
+export const NITRO_ACCEL_MULT = 1.5;
+export const NITRO_COOLDOWN = 8;
+/** The speed a car needs before nitro will fire — no launching from a standstill. */
+export const NITRO_MIN_SPEED = 120;
+
 /** Cars in a race, player included. */
 export const FIELD_SIZE = 6;
 

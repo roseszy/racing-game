@@ -79,6 +79,9 @@ function exposeDebug() {
         : 0,
     offTrack: player ? player.offTrack : false,
     lapTimes: player ? player.lapTimes : [],
+    nitroCharges: player ? player.nitroCharges : 0,
+    boosting: player ? player.boosting : false,
+    nitroActive: player ? Math.max(0, player.nitroActive) : 0,
   };
 }
 

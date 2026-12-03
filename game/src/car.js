@@ -2,7 +2,7 @@
 // heading, a forward speed and a lateral (slide) speed; steering turns the
 // heading, grip bleeds the slide away, and the handbrake trades grip for drift.
 // Off the asphalt the car drags and rattles; past the runoff the wall pushes back.
-import { HALF_WIDTH, RUNOFF } from './config.js';
+import { HALF_WIDTH, NITRO_ACCEL_MULT, NITRO_CHARGES, NITRO_COOLDOWN, NITRO_MIN_SPEED, NITRO_SECONDS, NITRO_TOP_MULT, RUNOFF } from './config.js';
 import { progressAt, shortAngle } from './track.js';
 
 /** A car's body is a circle of this radius for collisions and wall checks. */
@@ -40,6 +40,13 @@ export function createCar(carDef, name, isPlayer, skill = 1) {
     finished: false,
     finishTime: 0,
     position: 0,
+    // Nitro boost, v3: charges, the active burst's remaining seconds, the
+    // cooldown before the next burst may fire, and the flag the renderer
+    // and audio read while a burst is live.
+    nitroCharges: NITRO_CHARGES,
+    nitroActive: 0,
+    nitroCooldown: 0,
+    boosting: false,
     // Per-step flags the renderer and audio read.
     drifting: false,
     offTrack: false,
@@ -75,20 +82,40 @@ export function placeOnGrid(car, track, slot) {
   car.lapTimes = [];
   car.finished = false;
   car.finishTime = 0;
+  car.nitroCharges = NITRO_CHARGES;
+  car.nitroActive = 0;
+  car.nitroCooldown = 0;
+  car.boosting = false;
   car.hint = near.index;
 }
 
 /**
- * Advance one car a fixed step. `input` is { throttle, brake, steer, drift }
- * with throttle/brake in [0, 1] and steer in [-1, 1]. Returns nothing; the
- * car's flags (drifting, offTrack, scraping) are set for the frame.
+ * Advance one car a fixed step. `input` is { throttle, brake, steer, drift,
+ * nitro } with throttle/brake in [0, 1] and steer in [-1, 1]. Returns
+ * nothing; the car's flags (drifting, offTrack, scraping, boosting) are set
+ * for the frame.
  */
 export function stepCar(car, input, track, dt) {
   const def = car.def;
-  // Top speed drops off the road; the wall is the last resort.
-  const top = car.offTrack ? def.topSpeed * 0.55 : def.topSpeed;
+  // Nitro, v3: fire on request while a charge and the cooldown allow it, then
+  // burn for NITRO_SECONDS at a higher top speed and harder acceleration.
+  if (car.nitroCooldown > 0) car.nitroCooldown -= dt;
+  if (car.nitroActive > 0) car.nitroActive -= dt;
+  if (
+    input.nitro && car.nitroCharges > 0 && car.nitroActive <= 0 && car.nitroCooldown <= 0
+    && Math.abs(car.speed) > NITRO_MIN_SPEED
+  ) {
+    car.nitroCharges -= 1;
+    car.nitroActive = NITRO_SECONDS;
+    car.nitroCooldown = NITRO_COOLDOWN;
+  }
+  car.boosting = car.nitroActive > 0;
+  // Top speed drops off the road; the wall is the last resort. A live burst
+  // raises the ceiling — and when it ends, the car bleeds back down to it.
+  const top = (car.offTrack ? def.topSpeed * 0.55 : def.topSpeed) * (car.boosting ? NITRO_TOP_MULT : 1);
+  const accel = def.accel * (car.boosting ? NITRO_ACCEL_MULT : 1);
   if (input.throttle > 0) {
-    car.speed += def.accel * input.throttle * dt * (car.speed < 0 ? 2.2 : 1);
+    car.speed += accel * input.throttle * dt * (car.speed < 0 ? 2.2 : 1);
   }
   if (input.brake > 0) {
     if (car.speed > 5) car.speed -= def.brake * input.brake * dt;
