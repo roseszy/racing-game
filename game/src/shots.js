@@ -12,6 +12,7 @@
 // cover and play scenes: flames at the tailpipe and the nitro panel showing
 // two charges left, so the new system reads in the hero frame too.
 import { NITRO_CHARGES, NITRO_SECONDS, STEP } from './config.js';
+import { pointAt } from './track.js';
 import { driveAi } from './ai.js';
 import { stepCar } from './car.js';
 import { frameOverview, startRace, stepWorld } from './world.js';
@@ -81,6 +82,42 @@ function stageNitroBurst(state) {
   spawnFlame(state.particles, rearX, rearY, player.angle, 10);
 }
 
+/** Stage a slipstream the camera can see, v4: a rival placed just ahead of
+ * the player on the road, the player's slipstream flag on — so the hero
+ * frame shows the gold SLIPSTREAM pill with a car to draft behind. The
+ * drift meter reads full in the staged frame, as the nitro panel already
+ * reads a live burst. */
+function stageSlipstream(state) {
+  const player = state.player;
+  const target = pointAt(state.track, player.progress + 130);
+  let best = null;
+  let bestGap = Infinity;
+  for (const car of state.cars) {
+    if (car.isPlayer) continue;
+    const gap = car.dist - player.dist;
+    if (gap > 0 && gap < 400 && gap < bestGap) {
+      best = car;
+      bestGap = gap;
+    }
+  }
+  if (!best) {
+    let nearest = null;
+    for (const car of state.cars) {
+      if (car.isPlayer) continue;
+      const d = Math.hypot(car.x - player.x, car.y - player.y);
+      if (!nearest || d < nearest.d) nearest = { car, d };
+    }
+    if (nearest) best = nearest.car;
+  }
+  if (best) {
+    best.x = target.x;
+    best.y = target.y;
+    best.angle = target.angle;
+  }
+  player.slipstreaming = true;
+  player.driftCharge = 1;
+}
+
 /**
  * Stage the named scene on `state` and return the screen to draw. The state
  * is left in the staged race, ready for the renderer; the camera is set by
@@ -122,6 +159,7 @@ export function stageShot(name, state) {
       });
       stageDriftBurst(state);
       stageNitroBurst(state);
+      stageSlipstream(state);
       // Close camera on the start straight: the player just past the line,
       // the pack behind, the checkered band in frame.
       const player = state.player;
@@ -144,6 +182,7 @@ export function stageShot(name, state) {
       });
       stageDriftBurst(state);
       stageNitroBurst(state);
+      stageSlipstream(state);
       state.camera.x = state.player.x;
       state.camera.y = state.player.y;
       state.camera.zoom = 0.85;

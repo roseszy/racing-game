@@ -52,8 +52,8 @@ export function createInput(onAction) {
     updateDrive();
     const action = KEY_ACTIONS[event.code];
     if (action) onAction(action);
-    // Number keys pick a car (1/2/3) or a track (7/8/9) on the title screen.
-    if (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3') {
+    // Number keys pick a car (1/2/3/4) or a track (7/8/9) on the title screen.
+    if (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3' || event.code === 'Digit4') {
       onAction('car', Number(event.code.slice(-1)) - 1);
     }
     if (event.code === 'Digit7' || event.code === 'Digit8' || event.code === 'Digit9') {

@@ -2,7 +2,7 @@
 // heading, a forward speed and a lateral (slide) speed; steering turns the
 // heading, grip bleeds the slide away, and the handbrake trades grip for drift.
 // Off the asphalt the car drags and rattles; past the runoff the wall pushes back.
-import { HALF_WIDTH, NITRO_ACCEL_MULT, NITRO_CHARGES, NITRO_COOLDOWN, NITRO_MIN_SPEED, NITRO_SECONDS, NITRO_TOP_MULT, RUNOFF } from './config.js';
+import { HALF_WIDTH, NITRO_ACCEL_MULT, NITRO_CHARGES, NITRO_COOLDOWN, NITRO_MIN_SPEED, NITRO_SECONDS, NITRO_TOP_MULT, RUNOFF, DRIFT_BOOST_ACCEL_MULT, DRIFT_BOOST_MIN, DRIFT_BOOST_SECONDS, DRIFT_BOOST_TOP_MULT, DRIFT_CHARGE_SECONDS, RAIN_GRIP_MULT, SLIP_ACCEL_MULT, SLIP_TOP_MULT } from './config.js';
 import { progressAt, shortAngle } from './track.js';
 
 /** A car's body is a circle of this radius for collisions and wall checks. */
@@ -47,6 +47,15 @@ export function createCar(carDef, name, isPlayer, skill = 1) {
     nitroActive: 0,
     nitroCooldown: 0,
     boosting: false,
+    // Drift boost, v4: the charge built while drifting, the burst's
+    // remaining seconds once it fires, and the one-step flag the world
+    // reads to announce it. Slipstream, v4: set by the world each step
+    // when the car sits in a rival's wake.
+    driftCharge: 0,
+    driftBoost: 0,
+    driftBoosted: false,
+    wasDrifting: false,
+    slipstreaming: false,
     // Per-step flags the renderer and audio read.
     drifting: false,
     offTrack: false,
@@ -86,6 +95,11 @@ export function placeOnGrid(car, track, slot) {
   car.nitroActive = 0;
   car.nitroCooldown = 0;
   car.boosting = false;
+  car.driftCharge = 0;
+  car.driftBoost = 0;
+  car.driftBoosted = false;
+  car.wasDrifting = false;
+  car.slipstreaming = false;
   car.hint = near.index;
 }
 
@@ -97,6 +111,9 @@ export function placeOnGrid(car, track, slot) {
  */
 export function stepCar(car, input, track, dt) {
   const def = car.def;
+  // Drift boost, v4: the one-step flag is set only on the step the burst
+  // fires, so the world can announce it exactly once.
+  car.driftBoosted = false;
   // Nitro, v3: fire on request while a charge and the cooldown allow it, then
   // burn for NITRO_SECONDS at a higher top speed and harder acceleration.
   if (car.nitroCooldown > 0) car.nitroCooldown -= dt;
@@ -112,8 +129,14 @@ export function stepCar(car, input, track, dt) {
   car.boosting = car.nitroActive > 0;
   // Top speed drops off the road; the wall is the last resort. A live burst
   // raises the ceiling — and when it ends, the car bleeds back down to it.
-  const top = (car.offTrack ? def.topSpeed * 0.55 : def.topSpeed) * (car.boosting ? NITRO_TOP_MULT : 1);
-  const accel = def.accel * (car.boosting ? NITRO_ACCEL_MULT : 1);
+  // A drift-boost burst raises it too (the stronger of the two wins, they
+  // never stack), and sitting in a rival's slipstream lifts it a little.
+  const boostTop = car.boosting ? NITRO_TOP_MULT : car.driftBoost > 0 ? DRIFT_BOOST_TOP_MULT : 1;
+  const boostAccel = car.boosting ? NITRO_ACCEL_MULT : car.driftBoost > 0 ? DRIFT_BOOST_ACCEL_MULT : 1;
+  const slipTop = car.slipstreaming ? SLIP_TOP_MULT : 1;
+  const slipAccel = car.slipstreaming ? SLIP_ACCEL_MULT : 1;
+  const top = (car.offTrack ? def.topSpeed * 0.55 : def.topSpeed) * boostTop * slipTop;
+  const accel = def.accel * boostAccel * slipAccel;
   if (input.throttle > 0) {
     car.speed += accel * input.throttle * dt * (car.speed < 0 ? 2.2 : 1);
   }
@@ -140,11 +163,31 @@ export function stepCar(car, input, track, dt) {
   car.angle += turnRate * dt * Math.sign(car.speed || 1);
 
   // Grip: the slide decays fast on tarmac, slowly while drifting, barely at all
-  // off the road — which is why the runoff feels loose.
-  const grip = input.drift ? def.grip * 0.45 : def.grip;
+  // off the road — which is why the runoff feels loose. Rain, v4, takes
+  // another fifth of the grip on every surface: the wet mountain slides.
+  const wet = track.def.weather === 'rain' ? RAIN_GRIP_MULT : 1;
+  const grip = (input.drift ? def.grip * 0.45 : def.grip) * wet;
   car.slide *= Math.exp(-grip * dt);
   if (input.drift && Math.abs(car.speed) > 240) car.slide += car.steer * 260 * dt;
-  car.drifting = input.drift && Math.abs(car.speed) > 240 && Math.abs(car.steer) > 0.35;
+  car.drifting = input.drift && Math.abs(car.speed) > 240 && Math.abs(car.steer) > 0.25;
+  // Drift boost, v4: while the tail is out, the meter charges — full in
+  // DRIFT_CHARGE_SECONDS of drifting. Let go of the handbrake with at
+  // least half a charge and it fires a burst; let go early and the charge
+  // bleeds away. A live burst ticks down here, after the top speed above
+  // has already read it.
+  if (car.drifting) {
+    car.driftCharge = Math.min(1, car.driftCharge + dt / DRIFT_CHARGE_SECONDS);
+  } else if (car.wasDrifting) {
+    if (car.driftCharge >= DRIFT_BOOST_MIN) {
+      car.driftBoost = DRIFT_BOOST_SECONDS;
+      car.driftBoosted = true;
+    }
+    car.driftCharge = 0;
+  } else if (car.driftCharge > 0) {
+    car.driftCharge = Math.max(0, car.driftCharge - dt * 0.5);
+  }
+  if (car.driftBoost > 0) car.driftBoost -= dt;
+  car.wasDrifting = car.drifting;
 
   const fx = Math.cos(car.angle);
   const fy = Math.sin(car.angle);

@@ -82,6 +82,14 @@ function exposeDebug() {
     nitroCharges: player ? player.nitroCharges : 0,
     boosting: player ? player.boosting : false,
     nitroActive: player ? Math.max(0, player.nitroActive) : 0,
+    // v4, for playtests: slipstream and drift-boost state, plus the race
+    // counters and whether this track runs in the rain.
+    slipstreaming: player ? player.slipstreaming : false,
+    driftCharge: player ? player.driftCharge : 0,
+    driftBoost: player ? Math.max(0, player.driftBoost) : 0,
+    driftBoosts: state.driftBoosts,
+    slipstreamTime: Math.round(state.slipstreamTime * 10) / 10,
+    rain: state.trackDef.weather === 'rain',
   };
 }
 

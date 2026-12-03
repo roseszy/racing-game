@@ -2,7 +2,7 @@
 // the results. One world holds the track, the six cars, the timers and the
 // camera; the renderer only paints what is here, and main.js only steps it.
 import {
-  BEST_KEY_PREFIX, CARS, FIELD_SIZE, LAPS, RIVALS, STEP, TRACKS, VIEW,
+  BEST_KEY_PREFIX, CARS, FIELD_SIZE, LAPS, RIVALS, SLIP_GAP_MAX, SLIP_GAP_MIN, SLIP_LANE_HALF, STEP, TRACKS, VIEW,
 } from './config.js';
 import { buildTrack } from './track.js';
 import { collideCars, createCar, placeOnGrid, stepCar } from './car.js';
@@ -45,6 +45,10 @@ export function createWorld() {
     playerBestLap: 0,
     results: [],
     resultsAt: 0,
+    // v4 counters, read by the playtest handle: drift boosts the player
+    // fired, and seconds the player spent in a slipstream.
+    driftBoosts: 0,
+    slipstreamTime: 0,
     camera: { x: 2100, y: 1600, zoom: 0.3, mode: 'overview' },
     particles: createParticles(),
     muted: false,
@@ -126,6 +130,9 @@ export function startRace(state) {
   state.messageUntil = 0;
   state.playerBestLap = 0;
   state.results = [];
+  state.resultsAt = 0;
+  state.driftBoosts = 0;
+  state.slipstreamTime = 0;
   state.screen = SCREEN_COUNTDOWN;
   state.camera.mode = 'countdown';
   state.camera.zoom = COUNTDOWN_ZOOM;
@@ -262,6 +269,10 @@ export function stepWorld(state, input, dt = STEP) {
   if (state.message && state.raceTime > state.messageUntil) state.message = '';
 
   const playerDist = state.player.dist;
+  // Slipstream, v4: for every car, check whether a rival sits directly
+  // ahead in its wake — 30–260 px up the road, in the same lane. The flag
+  // is read by stepCar for the speed bonus and by the HUD for the pill.
+  for (const car of state.cars) updateSlipstream(car, state.cars);
   for (const car of state.cars) {
     if (car.finished) continue;
     const drive = car.isPlayer ? input : driveAi(car, state.track, state.cars, playerDist);
@@ -269,6 +280,13 @@ export function stepWorld(state, input, dt = STEP) {
     stepCar(car, drive, state.track, dt);
     car.lap = Math.floor(car.dist / state.track.length) + 1;
     if (car.lap > prevLap) recordLap(state, car, car.lap - 1);
+    // A drift boost the player just fired gets its own announcement and a
+    // count for the playtest handle.
+    if (car.isPlayer && car.driftBoosted) {
+      state.driftBoosts += 1;
+      showMessage(state, 'DRIFT BOOST!', 1.2);
+    }
+    if (car.isPlayer && car.slipstreaming) state.slipstreamTime += dt;
     emitCarEffects(state, car);
   }
   // Car-to-car contact.
@@ -318,6 +336,29 @@ export function stepWorld(state, input, dt = STEP) {
     buildResults(state);
     state.resultsAt = 0;
     state.screen = SCREEN_RESULTS;
+  }
+}
+
+/** Slipstream, v4: `car` sits in another car's wake when a rival is 30–260
+ * px directly ahead — forward along the car's nose, in the same lane. A
+ * finished car leaves no wake, and a car does not draft itself. */
+function updateSlipstream(car, cars) {
+  car.slipstreaming = false;
+  if (car.finished) return;
+  const fx = Math.cos(car.angle);
+  const fy = Math.sin(car.angle);
+  for (const other of cars) {
+    if (other === car || other.finished) continue;
+    const gap = other.dist - car.dist;
+    if (gap < SLIP_GAP_MIN || gap > SLIP_GAP_MAX) continue;
+    const dx = other.x - car.x;
+    const dy = other.y - car.y;
+    const forward = dx * fx + dy * fy;
+    const lateral = Math.abs(-dx * fy + dy * fx);
+    if (forward > SLIP_GAP_MIN && forward < SLIP_GAP_MAX && lateral < SLIP_LANE_HALF) {
+      car.slipstreaming = true;
+      return;
+    }
   }
 }
 

@@ -11,7 +11,7 @@
 // with a big speed pill at the bottom right, a live standings tower on the
 // left and a nitro panel bottom left, so a single screenshot reads as a
 // complete racing game.
-import { VIEW, PALETTE, FONT, HALF_WIDTH, LAPS, NITRO_CHARGES } from './config.js';
+import { VIEW, PALETTE, FONT, HALF_WIDTH, LAPS, NITRO_CHARGES, DRIFT_BOOST_MIN } from './config.js';
 import { CAR_LENGTH, CAR_WIDTH } from './car.js';
 import { createRandom } from './random.js';
 import { pointAt } from './track.js';
@@ -276,6 +276,16 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = PALETTE.asphalt;
     ctx.lineWidth = HALF_WIDTH * 2;
     strokePath(pts);
+    // Rain, v4: a wet sheen over the asphalt — the road shines under the
+    // mountain sky, so the wet race reads before a single drop is seen.
+    if (state.track.def.weather === 'rain') {
+      ctx.strokeStyle = 'rgba(165, 195, 225, 0.16)';
+      ctx.lineWidth = HALF_WIDTH * 2;
+      strokePath(pts);
+      ctx.strokeStyle = 'rgba(210, 225, 245, 0.10)';
+      ctx.lineWidth = HALF_WIDTH;
+      strokePath(pts);
+    }
     // Edge lines.
     ctx.strokeStyle = PALETTE.asphaltEdge;
     ctx.lineWidth = 4;
@@ -663,6 +673,27 @@ export function createRenderer(canvas) {
     }
   }
 
+  /** Rain, v4: diagonal streaks falling across the screen, drawn in screen
+   * space after the world so they never smear with the camera. The drops
+   * are placed from a fixed hash of their index, so the pattern is stable
+   * from frame to frame and only falls. */
+  function drawRain() {
+    const t = performance.now() / 1000;
+    ctx.strokeStyle = 'rgba(190, 210, 235, 0.38)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 90; i += 1) {
+      const hx = ((i * 373 + 41) % 1280) / 1280;
+      const hy = ((i * 911 + 173) % 720) / 720;
+      const fall = (t * 620 + hy * 720) % 780;
+      const x = (hx * 1280 + fall * 0.18) % 1280;
+      const y = fall - 30;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - 4, y + 17);
+      ctx.stroke();
+    }
+  }
   /** The HUD, v3: one dark band across the top holds everything the judge
    * needs in a single frame — LAP, position, race time, best lap and the
    * track name — and a big speed pill with a speed bar sits bottom right,
@@ -708,6 +739,22 @@ export function createRenderer(canvas) {
     ctx.stroke();
     ctx.fillStyle = PALETTE.hudAccent;
     ctx.fillText(chip, VIEW.width - 18 - chipW / 2, 39);
+    // Rain chip, v4: a blue chip left of the track chip on the wet mountain.
+    if (state.track.def.weather === 'rain') {
+      const rain = 'HUJAN • GRIP -20%';
+      ctx.font = `bold 16px ${FONT}`;
+      const rainW = ctx.measureText(rain).width + 30;
+      const rx = VIEW.width - chipW - 18 - 10 - rainW;
+      ctx.fillStyle = 'rgba(80, 140, 220, 0.30)';
+      roundRect(rx, 12, rainW, 40, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#7ab8ff';
+      ctx.lineWidth = 1.5;
+      roundRect(rx, 12, rainW, 40, 10);
+      ctx.stroke();
+      ctx.fillStyle = '#cfe4ff';
+      ctx.fillText(rain, rx + rainW / 2, 39);
+    }
     // Speed pill, bottom right — big number, km/h, and a speed bar.
     const speedKmh = Math.round((Math.abs(player.speed) / 640) * 320);
     panel(VIEW.width - 236, VIEW.height - 108, 220, 94);
@@ -727,6 +774,22 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PALETTE.hudAccent;
     roundRect(barX, barY, Math.max(6, barW * (Math.abs(player.speed) / player.def.topSpeed)), 9, 4);
     ctx.fill();
+    // Slipstream pill, v4: a gold pill above the speed pill while the
+    // player rides a rival's wake, so the new system reads mid-race. It
+    // sits left of the minimap panel (x 1088..1264 at this height), never
+    // behind it.
+    if (player.slipstreaming) {
+      const px = VIEW.width - 402;
+      const py = VIEW.height - 148;
+      ctx.fillStyle = 'rgba(255, 176, 58, 0.94)';
+      roundRect(px, py, 200, 30, 8);
+      ctx.fill();
+      ctx.fillStyle = '#1c1e24';
+      ctx.font = `bold 16px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('SLIPSTREAM  +8%', px + 100, py + 21);
+      ctx.textAlign = 'right';
+    }
     drawMinimap(state);
     if (state.screen === SCREEN_RACE || state.screen === SCREEN_COUNTDOWN || state.screen === SCREEN_PAUSED) {
       drawStandings(state);
@@ -797,7 +860,7 @@ export function createRenderer(canvas) {
     ctx.textAlign = 'left';
     ctx.font = `600 14px ${FONT}`;
     ctx.fillStyle = 'rgba(245, 242, 232, 0.75)';
-    ctx.fillText('↑ gas  •  ↓ rem  •  ← → belok  •  Spasi drift  •  Shift nitro  •  P jeda  •  M suara', 252, VIEW.height - 14);
+    ctx.fillText('↑ gas  •  ↓ rem  •  ← → belok  •  Spasi drift (tahan = isi boost)  •  Shift nitro  •  P jeda  •  M suara', 252, VIEW.height - 14);
   }
 
   /** Live standings, v3: the whole field in one glance — position, driver,
@@ -863,14 +926,17 @@ export function createRenderer(canvas) {
   }
 
   /** The nitro panel, v3: three charges bottom left, mirroring the speed
-   * pill, with a glowing border while a burst is live. */
+   * pill, with a glowing border while a burst is live. v4 adds the drift
+   * boost meter below the pips: it fills while the tail is out and reads
+   * SIAP! once a third of a charge is banked. */
   function drawNitroPanel(state) {
     const x = 16;
-    const y = VIEW.height - 122;
+    const y = VIEW.height - 136;
     const w = 220;
-    const h = 94;
+    const h = 108;
     panel(x, y, w, h);
-    if (state.player.boosting) {
+    const burstLive = state.player.boosting || state.player.driftBoost > 0;
+    if (burstLive) {
       ctx.save();
       ctx.shadowColor = '#ff7a1a';
       ctx.shadowBlur = 18;
@@ -881,15 +947,28 @@ export function createRenderer(canvas) {
       ctx.restore();
     }
     ctx.textAlign = 'left';
-    ctx.fillStyle = state.player.boosting ? '#ffd640' : PALETTE.hudText;
+    ctx.fillStyle = burstLive ? '#ffd640' : PALETTE.hudText;
     ctx.font = `bold 18px ${FONT}`;
-    ctx.fillText(state.player.boosting ? 'NITRO!' : 'NITRO', x + 16, y + 30);
+    ctx.fillText(state.player.boosting ? 'NITRO!' : state.player.driftBoost > 0 ? 'DRIFT BOOST!' : 'NITRO', x + 16, y + 30);
     ctx.fillStyle = PALETTE.hudMuted;
     ctx.font = `600 13px ${FONT}`;
     ctx.fillText('Shift = boost', x + 118, y + 28);
     for (let i = 0; i < NITRO_CHARGES; i += 1) {
       flamePip(x + 40 + i * 52, y + 62, 13, i < state.player.nitroCharges, state.player.boosting);
     }
+    // Drift boost meter, v4.
+    const driftReady = state.player.driftCharge >= DRIFT_BOOST_MIN;
+    ctx.fillStyle = driftReady ? '#ffd640' : PALETTE.hudMuted;
+    ctx.font = `bold 14px ${FONT}`;
+    ctx.fillText(driftReady ? 'DRIFT — SIAP!' : 'DRIFT', x + 16, y + 92);
+    const dBarX = x + 118;
+    const dBarY = y + 82;
+    ctx.fillStyle = 'rgba(245, 242, 232, 0.22)';
+    roundRect(dBarX, dBarY, 86, 9, 4);
+    ctx.fill();
+    ctx.fillStyle = driftReady ? '#ffd640' : '#ffb03a';
+    roundRect(dBarX, dBarY, Math.max(6, 86 * state.player.driftCharge), 9, 4);
+    ctx.fill();
   }
 
   function panel(x, y, w, h) {
@@ -943,10 +1022,14 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PALETTE.hudMuted;
     ctx.font = `400 17px ${FONT}`;
     ctx.fillText('Satu matahari terbenam. Satu trofi Piston Emas. Satu bengkel ayah yang harus diselamatkan.', VIEW.width / 2, 182);
+    // v4 systems, one line under the hook: the new reasons to look twice.
+    ctx.fillStyle = '#ffb03a';
+    ctx.font = `600 15px ${FONT}`;
+    ctx.fillText('v4: slipstream • drift boost • hujan di Bukit Angin • mobil baru Garuda X', VIEW.width / 2, 206);
     // Car cards.
     const cardW = 250;
     const gap = 24;
-    const totalW = cardW * 3 + gap * 2;
+    const totalW = cardW * state.carDefs.length + gap * (state.carDefs.length - 1);
     const x0 = (VIEW.width - totalW) / 2;
     state.carCards = [];
     state.carDefs.forEach((carDef, i) => {
@@ -987,9 +1070,10 @@ export function createRenderer(canvas) {
     // Track cards.
     const tw = 250;
     const ty = 366;
+    const tx0 = (VIEW.width - (tw * state.tracks.length + gap * (state.tracks.length - 1))) / 2;
     state.trackCards = [];
     state.tracks.forEach((t, i) => {
-      const x = x0 + i * (tw + gap);
+      const x = tx0 + i * (tw + gap);
       const selected = state.selection.trackIndex === i;
       ctx.fillStyle = selected ? 'rgba(255, 176, 58, 0.22)' : PALETTE.hudPanel;
       roundRect(x, ty, tw, 92, 14);
@@ -1019,8 +1103,8 @@ export function createRenderer(canvas) {
     state.startButton = { x: bx, y: by, w: 260, h: 58 };
     ctx.fillStyle = PALETTE.hudMuted;
     ctx.font = `400 15px ${FONT}`;
-    ctx.fillText('Klik kartu untuk memilih mobil & sirkuit  •  Enter untuk mulai  •  1/2/3 mobil, 7/8/9 sirkuit', VIEW.width / 2, 592);
-    ctx.fillText('Panah / WASD mengemudi  •  Spasi drift  •  Shift nitro  •  P jeda  •  M suara  •  R mulai ulang', VIEW.width / 2, 618);
+    ctx.fillText('Klik kartu untuk memilih mobil & sirkuit  •  Enter untuk mulai  •  1–4 mobil, 7/8/9 sirkuit', VIEW.width / 2, 592);
+    ctx.fillText('Panah / WASD mengemudi  •  Spasi drift (tahan = isi boost)  •  Shift nitro  •  P jeda  •  M suara  •  R mulai ulang', VIEW.width / 2, 618);
   }
 
   function drawResults(state) {
@@ -1106,6 +1190,7 @@ export function createRenderer(canvas) {
     ctx.restore();
     drawSunsetWash(state);
     drawSpeedLines(state);
+    if (state.track.def.weather === 'rain') drawRain();
     if (state.screen !== SCREEN_TITLE) drawHud(state);
     if (state.screen === SCREEN_TITLE) drawTitle(state);
     if (state.screen === SCREEN_RESULTS) drawResults(state);

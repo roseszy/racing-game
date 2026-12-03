@@ -23,6 +23,29 @@ export const NITRO_COOLDOWN = 8;
 /** The speed a car needs before nitro will fire — no launching from a standstill. */
 export const NITRO_MIN_SPEED = 120;
 
+/** Slipstream, v4: tucking in directly behind a rival (30–260 px ahead, in
+ * the same lane) cuts the drag — a little more top speed and acceleration
+ * while you sit in their wake. The HUD shows SLIPSTREAM while it is live. */
+export const SLIP_GAP_MIN = 30;
+export const SLIP_GAP_MAX = 260;
+export const SLIP_LANE_HALF = 70;
+export const SLIP_TOP_MULT = 1.08;
+export const SLIP_ACCEL_MULT = 1.15;
+
+/** Drift boost, v4: holding the handbrake through a corner charges a meter
+ * (full in 1.2 s of drifting); releasing with at least a third of a charge
+ * fires a 1.2 s burst. The meter lives in the nitro panel; the burst is its
+ * own message, not nitro's. */
+export const DRIFT_CHARGE_SECONDS = 1.2;
+export const DRIFT_BOOST_MIN = 0.35;
+export const DRIFT_BOOST_SECONDS = 1.2;
+export const DRIFT_BOOST_TOP_MULT = 1.22;
+export const DRIFT_BOOST_ACCEL_MULT = 1.25;
+
+/** Rain, v4: Bukit Angin races in the wet — grip drops 20%, the road
+ * shines, rain streaks cross the screen. The same physics runs for the AI. */
+export const RAIN_GRIP_MULT = 0.8;
+
 /** Cars in a race, player included. */
 export const FIELD_SIZE = 6;
 
@@ -125,6 +148,24 @@ export const CARS = [
     steer: 3.15,
     desc: 'Akselerasi kilat, lincah di tikungan',
   },
+  {
+    id: 'garuda',
+    name: 'Garuda X',
+    driver: 'Nadia',
+    color: '#9b6dd6',
+    dark: '#5b2d8f',
+    light: '#c9a7f5',
+    number: '88',
+    // v4: wild in the corners and quick on the straights — the drift car.
+    // Low grip means the tail steps out easily, so it charges the drift
+    // boost meter faster than any other car, but it punishes a missed brake.
+    topSpeed: 680,
+    accel: 400,
+    brake: 720,
+    grip: 2.6,
+    steer: 3.0,
+    desc: 'Liar di tikungan — raja drift',
+  },
 ];
 
 /**
@@ -145,7 +186,7 @@ export const TRACKS = [
       [550, 1050], [450, 1750],
     ],
     decor: 'coast',
-    desc: 'Lurus pantai, tikungan S, hairpin penentu',
+    desc: 'Pantai, tikungan S, hairpin',
   },
   {
     id: 'pasar',
@@ -158,7 +199,7 @@ export const TRACKS = [
       [2400, 700], [1900, 950], [1500, 700], [800, 850],
     ],
     decor: 'town',
-    desc: 'Oval cepat dengan chicane di lurus belakang',
+    desc: 'Oval cepat + chicane',
   },
   {
     id: 'bukit',
@@ -172,7 +213,8 @@ export const TRACKS = [
       [1000, 800], [650, 1400],
     ],
     decor: 'hills',
-    desc: 'Berliku tanpa henti — mobil lincah berjaya',
+    weather: 'rain',
+    desc: 'Berliku — hujan, grip rendah',
   },
 ];
 
