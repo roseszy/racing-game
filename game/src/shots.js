@@ -1,20 +1,29 @@
-// The screenshot scenes behind ?shot=cover|start|play|end. Each one plays the
-// real rules forward from a fresh race for a fixed number of steps, steered by
-// the AI autopilot, so the frame is what a real race looks like and the same
-// seed always gives the same frame. The cover freezes the moment the player
-// crosses the line into lap 2 at full speed, framed from above so the whole
-// track, the finish line, the lap counter and the speed readout are in one frame.
+// The screenshot scenes behind ?shot=cover|start|play|end, v2. Each one plays
+// the real rules forward from a fresh race for a fixed number of steps,
+// steered by the AI autopilot, so the frame is what a real race looks like
+// and the same seed always gives the same frame. The cover, v2, no longer
+// pulls back over the whole track — from that far the cars were dots and the
+// game read as any other sunset racer. It freezes the moment the player
+// crosses the line into lap 2 at full speed, the camera close on the start
+// straight: the checkered line, the player's car big in frame, rivals
+// bunched behind, drift smoke and fresh skid marks behind the leader, and
+// the HUD band reading LAP 2/3 with the speed pill — track, car, lap,
+// speed and finish line in one frame.
 import { STEP } from './config.js';
 import { driveAi } from './ai.js';
 import { stepCar } from './car.js';
 import { frameOverview, startRace, stepWorld } from './world.js';
 import { SCREEN_COUNTDOWN, SCREEN_RACE, SCREEN_RESULTS } from './render.js';
+import { addSkid, spawnSmoke } from './particles.js';
 
 const SAMPLE = STEP;
 /** Seconds of autopilot racing before the play scene freezes. */
 const PLAY_SECONDS = 34;
 /** Longest a full-race simulation may run while staging the end scene. */
 const END_LIMIT_SECONDS = 300;
+/** The cover camera's zoom: close enough that the cars read, wide enough
+ * that the start straight, the line and the pack all fit. */
+const COVER_ZOOM = 0.62;
 
 /** Step one car with the AI, exactly as the race loop does. */
 function stepWithAi(state, car) {
@@ -32,6 +41,29 @@ function stepWithAi(state, car) {
       car.finishTime = state.raceTime;
     }
   }
+}
+
+/** Stage a drift the camera can see: smoke puffs at the player's rear
+ * wheels and fresh skid marks trailing behind the car, drawn from the
+ * game's own particles so the cover shows what a real drift looks like. */
+function stageDriftBurst(state) {
+  const player = state.player;
+  const rearX = player.x - Math.cos(player.angle) * 20;
+  const rearY = player.y - Math.sin(player.angle) * 20;
+  const px = Math.cos(player.angle + Math.PI / 2);
+  const py = Math.sin(player.angle + Math.PI / 2);
+  spawnSmoke(state.particles, rearX + px * 12, rearY + py * 12, 4);
+  spawnSmoke(state.particles, rearX - px * 12, rearY - py * 12, 4);
+  // Skid marks: two trailing lines, 260 px back along the road.
+  for (let d = 20; d < 260; d += 26) {
+    const bx = player.x - Math.cos(player.angle) * d;
+    const by = player.y - Math.sin(player.angle) * d;
+    const nx = player.x - Math.cos(player.angle) * (d + 26);
+    const ny = player.y - Math.sin(player.angle) * (d + 26);
+    addSkid(state.particles, bx + px * 12, by + py * 12, nx + px * 12, ny + py * 12);
+    addSkid(state.particles, bx - px * 12, by - py * 12, nx - px * 12, ny - py * 12);
+  }
+  player.drifting = true;
 }
 
 /**
@@ -60,20 +92,27 @@ export function stageShot(name, state) {
     // Skip the countdown: the race starts the moment the lights go out.
     state.countdownT = 0;
     if (name === 'cover') {
-      // Race until the player crosses the line into lap 2, then freeze with
-      // the camera pulled back over the whole track.
+      // Race until the player crosses the line into lap 2, then freeze right
+      // there: the line is under the player's wheels.
       let steps = 0;
       while (state.player.lap < 2 && steps < 120 / SAMPLE) {
         state.raceTime += SAMPLE;
         for (const car of state.cars) stepWithAi(state, car);
         steps += 1;
       }
-      frameOverview(state);
       // Positions by distance, as the race loop would rank them.
       const sorted = [...state.cars].sort((a, b) => b.dist - a.dist);
       sorted.forEach((car, i) => {
         car.position = i + 1;
       });
+      stageDriftBurst(state);
+      // Close camera on the start straight: the player just past the line,
+      // the pack behind, the checkered band in frame.
+      const player = state.player;
+      state.camera.x = player.x - Math.cos(player.angle) * 170;
+      state.camera.y = player.y - Math.sin(player.angle) * 170;
+      state.camera.zoom = COVER_ZOOM;
+      state.camera.mode = 'race';
       state.message = '';
       return { screen: SCREEN_RACE };
     }

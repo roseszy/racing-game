@@ -21,3 +21,27 @@ An original racing game for the [make.fun "Make the best racing game" bounty](ht
 - `main.ts` — the entry program: copies `game/` + `screenshots/` to `/output` and writes `dossier.json`
 - `vendor/makefun-game.ts` — the kit's dossier library, unchanged
 - `serve.ts` — a tiny static server for local playtests (`node serve.ts`, then http://localhost:8080)
+
+## v2 — what changed after round 1
+
+Round 1 placed the game 2903rd of 4,221: the field was full of sunset
+top-down racers that looked alike, and our cover pulled so far back that the
+cars were dots. v2 makes the game read at a glance instead of blending in:
+
+- **HUD as one dark band across the top** — LAP, position, race time, best
+  lap and the track name in a single frame — plus a big speed pill with a
+  speed bar at the bottom right.
+- **Each track is its own place:** Sirkuit Senja is a beach (sand, a
+  turquoise sea, palms, umbrellas); Pasar Malam is a night market (dark
+  streets, glowing paper lanterns, food kiosks); Bukit Angin is a mountain
+  (dark pines, grey rocks, wind streaks in the air). A warm sunset wash
+  ties the three together.
+- **Cars told apart by silhouette:** the Elang is long with a wide spoiler,
+  the Kancil short and upright, the Komodo between them — not just by paint.
+- **Speed you can see:** speed lines start earlier and run longer and
+  brighter, drift smoke is bigger and thicker, skid marks last 8 seconds,
+  the camera rattles while drifting flat out and jolts when the lights go
+  out. The countdown now has three start lights that turn green at GO!
+- **Cover restaged:** the camera stays close on the start straight as the
+  player crosses into lap 2 — checkered line, big cars, rivals bunched,
+  drift smoke and fresh skid marks, LAP 2/3 and the speed readout in frame.

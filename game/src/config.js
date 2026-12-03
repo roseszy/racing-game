@@ -42,6 +42,18 @@ export const PALETTE = {
   hudMuted: '#c9c2ae',
   hudAccent: '#ffb03a',
   sky: '#ff9e57',
+  // v2 track identities: each place gets its own ground and dressing.
+  beach: '#ecd9a0',
+  sea: '#3f9db8',
+  townGround: '#3d424e',
+  townGroundDark: '#363b47',
+  hillGrass: '#5d8f43',
+  hillDark: '#4a7a36',
+  rock: '#8a8f98',
+  rockDark: '#6e737c',
+  palm: '#3f9d4e',
+  pine: '#2c5e2e',
+  pineDark: '#224d24',
 };
 
 export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';

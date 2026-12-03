@@ -251,6 +251,8 @@ export function stepWorld(state, input, dt = STEP) {
       state.screen = SCREEN_RACE;
       state.raceTime = 0;
       for (const car of state.cars) car.lapStart = 0;
+      // The lights go out with a jolt: the start should feel like a start.
+      addShake(state.particles, 4, 0.3);
     }
     return;
   }
@@ -279,6 +281,10 @@ export function stepWorld(state, input, dt = STEP) {
   }
   updatePositions(state);
   stepParticles(state.particles, dt);
+  // Drifting flat out rattles the camera: speed you can feel, not just see.
+  if (state.player.drifting && Math.abs(state.player.speed) > 300) {
+    addShake(state.particles, 2.5, 0.15);
+  }
 
   // The camera chases the player with a little look-ahead, and zooms out a
   // touch at full speed so the road ahead stays visible.
@@ -316,8 +322,8 @@ function emitCarEffects(state, car) {
   const px = Math.cos(car.angle + Math.PI / 2);
   const py = Math.sin(car.angle + Math.PI / 2);
   if (car.drifting) {
-    spawnSmoke(state.particles, rearX + px * 12, rearY + py * 12, 2);
-    spawnSmoke(state.particles, rearX - px * 12, rearY - py * 12, 2);
+    spawnSmoke(state.particles, rearX + px * 12, rearY + py * 12, 3);
+    spawnSmoke(state.particles, rearX - px * 12, rearY - py * 12, 3);
     if (car.prevX !== undefined) {
       addSkid(state.particles, car.prevX + px * 12, car.prevY + py * 12, rearX + px * 12, rearY + py * 12);
       addSkid(state.particles, car.prevX - px * 12, car.prevY - py * 12, rearX - px * 12, rearY - py * 12);

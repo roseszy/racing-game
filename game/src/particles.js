@@ -1,11 +1,16 @@
-// Particles, skid marks and screen shake: the things that make speed visible.
-// Smoke puffs from drifting tyres, sparks from a scrape, dust off the road, and
-// speed lines at the screen edges when the car is flat out. Skid marks are
-// stored as fading segments so a drifted corner stays readable after the car.
+// Particles, skid marks and screen shake, v2: the things that make speed
+// visible — and in v2 they are louder. Drift smoke is bigger, thicker and
+// longer-lived, skid marks stay on the asphalt twice as long, and the shake
+// answers every scrape and drift, so a corner taken sideways reads in a
+// still frame as well as in motion.
+import { createRandom } from './random.js';
 
 /** How many particles and skid segments are kept at most. */
-const MAX_PARTICLES = 420;
-const MAX_SKIDS = 700;
+const MAX_PARTICLES = 520;
+const MAX_SKIDS = 900;
+
+/** A seeded draw, so a staged screenshot's smoke is the same every run. */
+const seeded = createRandom(20261203);
 
 export function createParticles() {
   return { list: [], skids: [], shake: 0, shakeX: 0, shakeY: 0 };
@@ -16,13 +21,13 @@ export function spawnSmoke(particles, x, y, amount = 1) {
     if (particles.list.length >= MAX_PARTICLES) return;
     particles.list.push({
       kind: 'smoke',
-      x: x + (Math.random() - 0.5) * 14,
-      y: y + (Math.random() - 0.5) * 14,
-      vx: (Math.random() - 0.5) * 30,
-      vy: (Math.random() - 0.5) * 30 - 12,
-      life: 0.55 + Math.random() * 0.35,
+      x: x + (seeded() - 0.5) * 18,
+      y: y + (seeded() - 0.5) * 18,
+      vx: (seeded() - 0.5) * 44,
+      vy: (seeded() - 0.5) * 44 - 16,
+      life: 0.75 + seeded() * 0.5,
       age: 0,
-      size: 7 + Math.random() * 8,
+      size: 11 + seeded() * 12,
     });
   }
 }
@@ -30,17 +35,17 @@ export function spawnSmoke(particles, x, y, amount = 1) {
 export function spawnSparks(particles, x, y, amount = 6) {
   for (let i = 0; i < amount; i += 1) {
     if (particles.list.length >= MAX_PARTICLES) return;
-    const a = Math.random() * Math.PI * 2;
-    const sp = 140 + Math.random() * 220;
+    const a = seeded() * Math.PI * 2;
+    const sp = 140 + seeded() * 220;
     particles.list.push({
       kind: 'spark',
       x,
       y,
       vx: Math.cos(a) * sp,
       vy: Math.sin(a) * sp,
-      life: 0.25 + Math.random() * 0.25,
+      life: 0.25 + seeded() * 0.25,
       age: 0,
-      size: 2 + Math.random() * 2,
+      size: 2 + seeded() * 2,
     });
   }
 }
@@ -50,20 +55,22 @@ export function spawnDust(particles, x, y, amount = 1) {
     if (particles.list.length >= MAX_PARTICLES) return;
     particles.list.push({
       kind: 'dust',
-      x: x + (Math.random() - 0.5) * 18,
-      y: y + (Math.random() - 0.5) * 18,
-      vx: (Math.random() - 0.5) * 50,
-      vy: (Math.random() - 0.5) * 50,
-      life: 0.5 + Math.random() * 0.3,
+      x: x + (seeded() - 0.5) * 18,
+      y: y + (seeded() - 0.5) * 18,
+      vx: (seeded() - 0.5) * 50,
+      vy: (seeded() - 0.5) * 50,
+      life: 0.5 + seeded() * 0.3,
       age: 0,
-      size: 6 + Math.random() * 7,
+      size: 6 + seeded() * 7,
     });
   }
 }
 
-/** Record a skid segment between a tyre's last and current positions. */
+/** Record a skid segment between a tyre's last and current positions. The
+ * marks now live 8 seconds, so a drifted corner stays readable long after
+ * the car that made it. */
 export function addSkid(particles, x1, y1, x2, y2) {
-  particles.skids.push({ x1, y1, x2, y2, life: 5 });
+  particles.skids.push({ x1, y1, x2, y2, life: 8 });
   if (particles.skids.length > MAX_SKIDS) particles.skids.splice(0, particles.skids.length - MAX_SKIDS);
 }
 
@@ -84,7 +91,7 @@ export function stepParticles(particles, dt) {
     }
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    if (p.kind === 'smoke' || p.kind === 'dust') p.size += 26 * dt;
+    if (p.kind === 'smoke' || p.kind === 'dust') p.size += 34 * dt;
     else {
       p.vx *= Math.exp(-3 * dt);
       p.vy *= Math.exp(-3 * dt);
@@ -97,8 +104,8 @@ export function stepParticles(particles, dt) {
   if (particles.shake > 0) {
     particles.shakeTime -= dt;
     const k = Math.max(0, particles.shakeTime / (particles.shakeTotal || 1));
-    particles.shakeX = (Math.random() - 0.5) * 2 * particles.shake * k;
-    particles.shakeY = (Math.random() - 0.5) * 2 * particles.shake * k;
+    particles.shakeX = (seeded() - 0.5) * 2 * particles.shake * k;
+    particles.shakeY = (seeded() - 0.5) * 2 * particles.shake * k;
     if (particles.shakeTime <= 0) {
       particles.shake = 0;
       particles.shakeX = 0;
